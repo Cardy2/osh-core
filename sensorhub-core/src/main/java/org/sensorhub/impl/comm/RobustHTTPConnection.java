@@ -38,7 +38,11 @@ public abstract class RobustHTTPConnection extends RobustIPConnection
     {
         super(module, config, remoteServiceName);
     }
-    
+
+    protected void prepareHttpConnection(HttpURLConnection conn) throws IOException
+    {
+        // default: do nothing
+    }
     
     private HttpURLConnection tryConnectHTTP(String url, String postData) throws IOException
     {
@@ -51,12 +55,16 @@ public abstract class RobustHTTPConnection extends RobustIPConnection
             conn = (HttpURLConnection)urlObj.openConnection();
             conn.setConnectTimeout(connectConfig.connectTimeout);
             conn.setReadTimeout(connectConfig.connectTimeout);
+            conn.setRequestMethod(postData != null ? "POST" : "GET");
+
+            prepareHttpConnection(conn);
+
             if (postData != null)
             {
-                conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
             }
-            conn.connect();            
+
+//            conn.connect();
         }
         catch (IOException e)
         {
@@ -86,8 +94,26 @@ public abstract class RobustHTTPConnection extends RobustIPConnection
         if (errorCode < 0)
             throw new IOException("Received invalid HTTP response");
         else if (errorCode >= 400)
+        {
+            // NEW: Inspect WWW-Authenticate header for 401 (Unauthorized)
+            if (errorCode == 401)
+            {
+                String authHeader = conn.getHeaderField("WWW-Authenticate");
+                String authHeaders = conn.getHeaderFields().toString();
+                if (authHeader != null && !authHeader.isEmpty())
+                {
+                    module.reportError("401 Unauthorized. Server auth challenge: " + authHeader, null, false); // No exception, just log
+                    module.reportError("401 Unauthorized. Server auth challenge: " + authHeaders, null, false); // No exception, just log
+                }
+                else
+                {
+                    module.reportError("401 Unauthorized but no WWW-Authenticate header provided by server.", null, false);
+                }
+            }
+
+            // Re-throw for other errors or after logging
             throw new IOException("Received HTTP error code " + conn.getResponseCode());
-        
+        }
         return conn;
     }
     
