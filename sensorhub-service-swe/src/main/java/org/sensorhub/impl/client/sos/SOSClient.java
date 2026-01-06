@@ -249,6 +249,9 @@ public class SOSClient
             DescribeSensorRequest req = new DescribeSensorRequest();
             req.setGetServer(grRequest.getGetServer());
             req.setVersion(grRequest.getVersion());
+
+            req.setAuthorizationHeader(grRequest.getAuthorizationHeader());
+
             req.setProcedureID(sensorUID);
             req.setFormat(format);
             
@@ -303,7 +306,9 @@ public class SOSClient
             req.setGetServer(grRequest.getGetServer());
             req.setVersion(grRequest.getVersion());
             req.setOffering(grRequest.getOffering());
+            req.setAuthorizationHeader(grRequest.getAuthorizationHeader());
             req.getObservables().addAll(grRequest.getObservables());
+
             GetResultTemplateResponse resp = sosUtils.<GetResultTemplateResponse> sendRequest(req, false);
             this.dataDescription = resp.getResultStructure();
             this.dataEncoding = resp.getResultEncoding();
@@ -324,6 +329,7 @@ public class SOSClient
             req.setGetServer(grRequest.getGetServer());
             req.setVersion(grRequest.getVersion());
             req.setOffering(grRequest.getOffering());
+            req.setAuthorizationHeader(grRequest.getAuthorizationHeader());
             req.getObservables().addAll(grRequest.getObservables());
             req.getProcedures().add(sysUID);
             req.setTime(timeRange);

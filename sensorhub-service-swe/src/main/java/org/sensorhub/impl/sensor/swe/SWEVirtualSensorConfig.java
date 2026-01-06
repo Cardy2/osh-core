@@ -40,7 +40,10 @@ public class SWEVirtualSensorConfig extends SensorConfig
     
     @DisplayInfo(label="SPS Endpoint", desc="SPS endpoint to send commands to")
     public HTTPConfig spsEndpoint;
-    
+
+    @DisplayInfo(label="Connected Systems Endpoint", desc="Connected Systems endpoint where the requests are sent")
+    public HTTPConfig conSys = new HTTPConfig();
+
     @DisplayInfo(label="Observed Properties", desc="List of observed properties URI to make available as outputs")
     public List<String> observedProperties = new ArrayList<>();
     

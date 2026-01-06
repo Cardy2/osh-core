@@ -11,7 +11,12 @@
  
  The Original Code is the "OGC Service Framework".
  
- The Initial Developer of the Original Code is the VAST team at the University of Alabama in Huntsville (UAH). <http://vast.uah.edu> Portions created by the Initial Developer are Copyright (C) 2007 the Initial Developer. All Rights Reserved. Please Contact Mike Botts <mike.botts@uah.edu> for more information.
+ The Initial Developer of the Original Code is the VAST team at the
+ University of Alabama in Huntsville (UAH). <http://vast.uah.edu>
+ Portions created by the Initial Developer are Copyright (C) 2007
+ the Initial Developer. All Rights Reserved.
+
+ Please Contact Mike Botts <mike.botts@uah.edu> for more information.
  
  Contributor(s): 
     Alexandre Robin <robin@nsstc.uah.edu>
@@ -53,12 +58,15 @@ public class OWSRequest
     protected Map<QName, Object> extensions;
     protected String soapVersion;
     protected int connectTimeOut = 5000;
+    protected Map<String, String> httpHeaders;
+    protected String authorizationHeader;
     
-	
+    
     public OWSRequest()
     {
     	exceptionType = EXCEPTION_MIME_TYPE;
     	extensions = new HashMap<QName, Object>();
+    	httpHeaders = new HashMap<String, String>();
     }
     
     
@@ -238,5 +246,109 @@ public class OWSRequest
     public void setConnectTimeOut(int connectTimeOut)
     {
         this.connectTimeOut = connectTimeOut;
-    }    
+    }
+    
+    
+    /**
+     * Gets the map of custom HTTP headers to include in the request
+     * @return map of header name to header value
+     */
+    public Map<String, String> getHttpHeaders()
+    {
+        return httpHeaders;
+    }
+    
+    
+    /**
+     * Sets a custom HTTP header
+     * @param name header name
+     * @param value header value
+     */
+    public void setHttpHeader(String name, String value)
+    {
+        if (httpHeaders == null)
+            httpHeaders = new HashMap<String, String>();
+        httpHeaders.put(name, value);
+    }
+    
+    
+    /**
+     * Gets a custom HTTP header value
+     * @param name header name
+     * @return header value or null if not set
+     */
+    public String getHttpHeader(String name)
+    {
+        if (httpHeaders == null)
+            return null;
+        return httpHeaders.get(name);
+    }
+    
+    
+    /**
+     * Sets the Authorization header value directly
+     * @param authorizationHeader full Authorization header value (e.g., "Bearer token123" or "Basic base64string")
+     */
+    public void setAuthorizationHeader(String authorizationHeader)
+    {
+        this.authorizationHeader = authorizationHeader;
+    }
+    
+    
+    /**
+     * Gets the Authorization header value
+     * @return Authorization header value or null if not set
+     */
+    public String getAuthorizationHeader()
+    {
+        return authorizationHeader;
+    }
+    
+    
+    /**
+     * Sets OAuth Bearer token (convenience method)
+     * This sets the Authorization header to "Bearer {token}"
+     * @param token OAuth Bearer token
+     */
+    public void setBearerToken(String token)
+    {
+        if (token != null && !token.isEmpty())
+            setAuthorizationHeader("Bearer " + token);
+        else
+            authorizationHeader = null;
+    }
+    
+    
+    /**
+     * Gets the OAuth Bearer token from the Authorization header
+     * @return Bearer token or null if not set or not a Bearer token
+     */
+    public String getBearerToken()
+    {
+        if (authorizationHeader == null)
+            return null;
+        
+        if (authorizationHeader.startsWith("Bearer ") || authorizationHeader.startsWith("bearer "))
+            return authorizationHeader.substring(7).trim();
+        
+        return null;
+    }
+    
+    
+    /**
+     * Sets Basic Authentication credentials (convenience method)
+     * @param username username
+     * @param password password
+     */
+    public void setBasicAuth(String username, String password)
+    {
+        if (username != null && password != null)
+        {
+            String credentials = username + ":" + password;
+            String encoded = new String(java.util.Base64.getEncoder().encode(credentials.getBytes()));
+            setAuthorizationHeader("Basic " + encoded);
+        }
+        else
+            authorizationHeader = null;
+    }
 }

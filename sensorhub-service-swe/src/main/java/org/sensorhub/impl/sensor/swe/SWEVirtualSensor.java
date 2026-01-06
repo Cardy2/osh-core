@@ -14,8 +14,15 @@ Copyright (C) 2012-2015 Sensia Software LLC. All Rights Reserved.
 
 package org.sensorhub.impl.sensor.swe;
 
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.MalformedURLException;
+import java.net.URL;
+import java.net.URLConnection;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import net.opengis.swe.v20.DataChoice;
@@ -29,13 +36,13 @@ import org.sensorhub.impl.security.ClientAuth;
 import org.sensorhub.impl.sensor.AbstractSensorModule;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.vast.ows.GetCapabilitiesRequest;
-import org.vast.ows.OWSUtils;
+import org.vast.ows.*;
 import org.vast.ows.sos.GetResultRequest;
 import org.vast.ows.sos.SOSOfferingCapabilities;
 import org.vast.ows.sos.SOSServiceCapabilities;
 import org.vast.ows.sos.SOSUtils;
 import org.vast.util.TimeExtent;
+import org.vast.xml.DOMHelper;
 
 
 /**
@@ -54,9 +61,13 @@ public class SWEVirtualSensor extends AbstractSensorModule<SWEVirtualSensorConfi
     private static final String SOS_VERSION = "2.0";
     private static final String SPS_VERSION = "2.0";
     
-    String sosEndpointUrl;
-    String spsEndpointUrl;
+//    String sosEndpointUrl;
+//    String spsEndpointUrl;
+    URL sosEndpointUrl;
+    URL spsEndpointUrl;
     SPSClient spsClient;
+    String authHeaderValue;
+    URLConnection finalConn;
         
     
     public SWEVirtualSensor()
@@ -76,16 +87,17 @@ public class SWEVirtualSensor extends AbstractSensorModule<SWEVirtualSensorConfi
     public void setConfiguration(SWEVirtualSensorConfig config)
     {
         super.setConfiguration(config);
-         
+
         // compute full endpoint URLs
         if (config.sosEndpoint != null)
             sosEndpointUrl = buildEndpointUrl(config.sosEndpoint);
+
         if (config.spsEndpoint != null)
-            spsEndpointUrl = buildEndpointUrl(config.spsEndpoint);        
+            spsEndpointUrl = buildEndpointUrl(config.spsEndpoint);
     }
     
     
-    private String buildEndpointUrl(HTTPConfig endpoint)
+    private URL buildEndpointUrl(HTTPConfig endpoint)
     {
         String scheme = "http";
         if (endpoint.enableTLS)
@@ -98,8 +110,12 @@ public class SWEVirtualSensor extends AbstractSensorModule<SWEVirtualSensorConfi
                 endpointUrl += '/';
             endpointUrl += endpoint.resourcePath;
         }
-        
-        return endpointUrl;
+
+        try {
+            return new URL(endpointUrl);
+        } catch (MalformedURLException e) {
+            throw new RuntimeException(e);
+        }
     }
     
     
@@ -123,20 +139,26 @@ public class SWEVirtualSensor extends AbstractSensorModule<SWEVirtualSensorConfi
         CompletableFuture.runAsync(() -> {
             
             // create and start SOS clients
-            if (sosEndpointUrl != null)
-            {
-                setAuth(config.sosEndpoint);
-                
-                // find matching offering(s) for sensor UID
+            if (sosEndpointUrl != null) {
                 SOSServiceCapabilities caps = null;
-                try
-                {
-                    OWSUtils owsUtils = new OWSUtils();
-                    GetCapabilitiesRequest getCap = new GetCapabilitiesRequest();
-                    getCap.setService(SOSUtils.SOS);
-                    getCap.setVersion(SOS_VERSION);
-                    getCap.setGetServer(sosEndpointUrl);
-                    caps = owsUtils.<SOSServiceCapabilities>sendRequest(getCap, false);
+
+            try {
+                String username = config.sosEndpoint.user;
+                String password = config.sosEndpoint.password;
+                String userPass = username + ":" + password;
+                String encoded = Base64.getEncoder().encodeToString(userPass.getBytes());
+                authHeaderValue = "Basic " + encoded;
+
+                OWSUtils owsUtils = new OWSUtils();
+
+
+                GetCapabilitiesRequest getCap = new GetCapabilitiesRequest();
+                getCap.setService(SOSUtils.SOS);
+                getCap.setVersion(SOS_VERSION);
+                getCap.setGetServer(String.valueOf(sosEndpointUrl));
+                getCap.setAuthorizationHeader(authHeaderValue);
+                caps = owsUtils.<SOSServiceCapabilities>sendRequest(getCap, false);
+
                 }
                 catch (Exception e)
                 {
@@ -157,10 +179,11 @@ public class SWEVirtualSensor extends AbstractSensorModule<SWEVirtualSensorConfi
                             {                            
                                 // create data request
                                 GetResultRequest req = new GetResultRequest();
-                                req.setGetServer(sosEndpointUrl);
+                                req.setGetServer(String.valueOf(sosEndpointUrl));
                                 req.setVersion(SOS_VERSION);
                                 req.setOffering(offeringID);
                                 req.getObservables().add(obsProp);
+                                req.setAuthorizationHeader(authHeaderValue);
                                 req.setTime(TimeExtent.beginNow(Instant.now().plus(365, ChronoUnit.DAYS)));
                                 req.setXmlWrapper(false);
                                 
@@ -212,9 +235,13 @@ public class SWEVirtualSensor extends AbstractSensorModule<SWEVirtualSensorConfi
             // create and start SPS client
             if (spsEndpointUrl != null)
             {
-                setAuth(config.spsEndpoint);
-                
-                spsClient = new SPSClient(spsEndpointUrl, SPS_VERSION, config.sensorUID);
+                String username = config.spsEndpoint.user;
+                String password = config.spsEndpoint.password;
+                String userPass = username + ":" + password;
+                String encoded = Base64.getEncoder().encodeToString(userPass.getBytes());
+                authHeaderValue = "Basic " + encoded;
+
+                spsClient = new SPSClient(authHeaderValue, String.valueOf(spsEndpointUrl), SPS_VERSION, config.sensorUID);
                 
                 try
                 {

@@ -20,6 +20,7 @@ import org.sensorhub.api.client.ClientException;
 import org.sensorhub.api.common.SensorHubException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.vast.ows.OWSRequest;
 import org.vast.ows.sps.DescribeTaskingRequest;
 import org.vast.ows.sps.DescribeTaskingResponse;
 import org.vast.ows.sps.SPSUtils;
@@ -46,14 +47,16 @@ public class SPSClient
     String spsEndpoint;
     String version;
     String sensorUID;
+    String authHeaderValue;
     
     
     
-    public SPSClient(String spsEndpoint, String version, String sensorUID)
+    public SPSClient(String authHeaderValue, String spsEndpoint, String version, String sensorUID)
     {
         this.spsEndpoint = spsEndpoint;
         this.version = version;
         this.sensorUID = sensorUID;
+        this.authHeaderValue = authHeaderValue;
     }
     
     
@@ -66,6 +69,8 @@ public class SPSClient
             dtReq.setVersion(version);
             dtReq.setPostServer(spsEndpoint);
             dtReq.setProcedureID(sensorUID);
+            dtReq.setAuthorizationHeader(authHeaderValue);
+
             utils.writeXMLQuery(System.out, dtReq);
             dtResp = utils.sendRequest(dtReq, false);
             utils.writeXMLResponse(System.out, dtResp);
@@ -75,6 +80,7 @@ public class SPSClient
             submitReq.setVersion(version);
             submitReq.setPostServer(spsEndpoint);
             submitReq.setProcedureID(sensorUID);
+            submitReq.setAuthorizationHeader(authHeaderValue);
         }
         catch (Exception e)
         {

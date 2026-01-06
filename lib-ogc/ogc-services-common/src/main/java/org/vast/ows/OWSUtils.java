@@ -11,7 +11,12 @@
  
  The Original Code is the "OGC Service Framework".
  
- The Initial Developer of the Original Code is the VAST team at the University of Alabama in Huntsville (UAH). <http://vast.uah.edu> Portions created by the Initial Developer are Copyright (C) 2007 the Initial Developer. All Rights Reserved. Please Contact Mike Botts <mike.botts@uah.edu> for more information.
+ The Initial Developer of the Original Code is the VAST team at the
+ University of Alabama in Huntsville (UAH). <http://vast.uah.edu>
+ Portions created by the Initial Developer are Copyright (C) 2007
+ the Initial Developer. All Rights Reserved.
+
+ Please Contact Mike Botts <mike.botts@uah.edu> for more information.
  
  Contributor(s): 
     Alexandre Robin
@@ -684,6 +689,10 @@ public class OWSUtils extends OWSCommonUtils
             HttpURLConnection connection = (HttpURLConnection)url.openConnection();
             connection.setConnectTimeout(request.getConnectTimeOut());
             connection.setReadTimeout(request.getConnectTimeOut());
+
+            // Apply custom headers and authorization
+            applyHeaders(connection, request);
+            
             connection.connect();
             
             // catch server side exceptions
@@ -730,7 +739,11 @@ public class OWSUtils extends OWSCommonUtils
             connection.setDoInput(true);
             connection.setDoOutput(true);
             connection.setRequestMethod("POST");
-            connection.setRequestProperty("Content-type", XML_MIME_TYPE);            
+            connection.setRequestProperty("Content-type", XML_MIME_TYPE);
+            
+            // Apply custom headers and authorization
+            applyHeaders(connection, request);
+            
             PrintStream out = new PrintStream(connection.getOutputStream());
             
             // send post data            
@@ -790,6 +803,9 @@ public class OWSUtils extends OWSCommonUtils
             connection.setDoOutput(true);
             connection.setRequestMethod("POST");
             
+            // Apply custom headers and authorization
+            applyHeaders(connection, request);
+            
             return connection;
         }
         catch (IOException e)
@@ -840,6 +856,10 @@ public class OWSUtils extends OWSCommonUtils
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-type", XML_MIME_TYPE);
             connection.setRequestProperty("SOAPAction", request.getOperation());
+            
+            // Apply custom headers and authorization
+            applyHeaders(connection, request);
+            
             PrintStream out = new PrintStream(connection.getOutputStream());
             
             // determine SOAP version/namespace
@@ -873,6 +893,38 @@ public class OWSUtils extends OWSCommonUtils
             }
             
         	throw new IOException(IO_ERROR_MSG + request.getOperation(), e);
+        }
+    }
+    
+    
+    /**
+     * Applies HTTP headers from the request to the connection
+     * This includes custom headers and the Authorization header
+     * @param connection HTTP connection to configure
+     * @param request OWS request containing headers
+     */
+    protected void applyHeaders(HttpURLConnection connection, OWSRequest request)
+    {
+        // Apply Authorization header if set
+        if (request.getAuthorizationHeader() != null)
+        {
+            connection.setRequestProperty("Authorization", request.getAuthorizationHeader());
+        }
+        
+        // Apply custom HTTP headers
+        if (request.getHttpHeaders() != null)
+        {
+            for (Map.Entry<String, String> header : request.getHttpHeaders().entrySet())
+            {
+                String name = header.getKey();
+                String value = header.getValue();
+                
+                // Don't override Authorization if it was set via setAuthorizationHeader
+                if (!"Authorization".equalsIgnoreCase(name) || request.getAuthorizationHeader() == null)
+                {
+                    connection.setRequestProperty(name, value);
+                }
+            }
         }
     }
     
