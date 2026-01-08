@@ -14,282 +14,295 @@ Copyright (C) 2012-2015 Sensia Software LLC. All Rights Reserved.
 
 package org.vast.swe.fast;
 
-import com.ctc.wstx.api.WstxOutputProperties;
-import com.google.gson.FormattingStyle;
-import com.google.gson.Strictness;
-import net.opengis.swe.v20.*;
-import net.opengis.swe.v20.Boolean;
-import org.vast.data.AbstractArrayImpl;
-import org.vast.data.XMLEncodingImpl;
-import org.vast.swe.SWEDataTypeUtils;
-import org.vast.util.DateTimeFormat;
-import org.vast.util.WriterException;
-
 import javax.xml.namespace.NamespaceContext;
 import javax.xml.namespace.QName;
-import javax.xml.stream.*;
-import java.io.IOException;
-import java.io.OutputStream;
+import javax.xml.stream.Location;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
+import java.io.InputStream;
 import java.io.Reader;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Objects;
 
 
 /**
  * <p>
- * New implementation of XML data writer with better efficiency since the 
- * write tree is pre-computed during init instead of being re-evaluated
- * while iterating through the component tree.
+ * COT (Cursor on Target) XML data reader that implements XMLStreamReader
+ * for reading COT format XML events. This reader wraps an underlying XMLStreamReader
+ * and delegates all XML reading operations to it.
  * </p>
  *
  * @author Ashley Poteau
  * @since Dec 2, 2025
  */
-// xmlstreamreader
 public class CotDataReader implements XMLStreamReader {
-    static final String COT_ERROR = "Error writing XML stream for ";
-    private final Reader in;
+    static final String COT_ERROR = "Error reading XML stream for ";
+    private final XMLStreamReader xmlReader;
 
-    protected XMLStreamWriter xmlWriter;
-    protected String namespace;
-    protected String prefix;
-    protected Map<String, XmlDataWriter.IntegerWriter> countWriters = new HashMap<>();
-    private Strictness strictness = Strictness.LEGACY_STRICT;
-    private boolean serializeNulls = true;
-    private FormattingStyle formattingStyle;
-    // These fields cache data derived from the formatting style, to avoid having to
-    // re-evaluate it every time something is written
-    private String formattedColon;
-    private String formattedComma;
-    private boolean usesEmptyNewlineAndIndent;
+    /**
+     * Creates a new CotDataReader that wraps the given XMLStreamReader
+     * @param xmlReader the underlying XMLStreamReader to delegate to
+     */
+    public CotDataReader(XMLStreamReader xmlReader) {
+        this.xmlReader = Objects.requireNonNull(xmlReader, "xmlReader cannot be null");
+    }
 
-    public CotDataReader(Reader in) {
-        this.in = Objects.requireNonNull(in, "in == null");
+    /**
+     * Creates a new CotDataReader for the given Reader
+     * @param in the Reader to read from
+     * @throws XMLStreamException if there's an error creating the XMLStreamReader
+     */
+    public CotDataReader(Reader in) throws XMLStreamException {
+        Objects.requireNonNull(in, "in cannot be null");
+        XMLInputFactory factory = XMLInputFactory.newInstance();
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE);
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, Boolean.FALSE);
+        this.xmlReader = factory.createXMLStreamReader(in);
+    }
+
+    /**
+     * Creates a new CotDataReader for the given InputStream
+     * @param is the InputStream to read from
+     * @throws XMLStreamException if there's an error creating the XMLStreamReader
+     */
+    public CotDataReader(InputStream is) throws XMLStreamException {
+        Objects.requireNonNull(is, "is cannot be null");
+        XMLInputFactory factory = XMLInputFactory.newInstance();
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, Boolean.FALSE);
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, Boolean.FALSE);
+        this.xmlReader = factory.createXMLStreamReader(is);
     }
     
     @Override
-    public Object getProperty(String s) throws IllegalArgumentException {
-        return null;
+    public Object getProperty(String name) throws IllegalArgumentException {
+        return xmlReader.getProperty(name);
     }
 
     @Override
     public int next() throws XMLStreamException {
-        return 0;
+        return xmlReader.next();
     }
 
     @Override
-    public void require(int i, String s, String s1) throws XMLStreamException {
-
+    public void require(int type, String namespaceURI, String localName) throws XMLStreamException {
+        xmlReader.require(type, namespaceURI, localName);
     }
 
     @Override
     public String getElementText() throws XMLStreamException {
-        return "";
+        return xmlReader.getElementText();
     }
 
     @Override
     public int nextTag() throws XMLStreamException {
-        return 0;
+        return xmlReader.nextTag();
     }
 
     @Override
     public boolean hasNext() throws XMLStreamException {
-        return false;
+        return xmlReader.hasNext();
     }
 
     @Override
     public void close() throws XMLStreamException {
-
+        xmlReader.close();
     }
 
     @Override
-    public String getNamespaceURI(String s) {
-        return "";
+    public String getNamespaceURI(String prefix) {
+        return xmlReader.getNamespaceURI(prefix);
     }
 
     @Override
     public boolean isStartElement() {
-        return false;
+        return xmlReader.isStartElement();
     }
 
     @Override
     public boolean isEndElement() {
-        return false;
+        return xmlReader.isEndElement();
     }
 
     @Override
     public boolean isCharacters() {
-        return false;
+        return xmlReader.isCharacters();
     }
 
     @Override
     public boolean isWhiteSpace() {
-        return false;
+        return xmlReader.isWhiteSpace();
     }
 
     @Override
-    public String getAttributeValue(String s, String s1) {
-        return "";
+    public String getAttributeValue(String namespaceURI, String localName) {
+        return xmlReader.getAttributeValue(namespaceURI, localName);
     }
 
     @Override
     public int getAttributeCount() {
-        return 0;
+        return xmlReader.getAttributeCount();
     }
 
     @Override
-    public QName getAttributeName(int i) {
-        return null;
+    public QName getAttributeName(int index) {
+        return xmlReader.getAttributeName(index);
     }
 
     @Override
-    public String getAttributeNamespace(int i) {
-        return "";
+    public String getAttributeNamespace(int index) {
+        return xmlReader.getAttributeNamespace(index);
     }
 
     @Override
-    public String getAttributeLocalName(int i) {
-        return "";
+    public String getAttributeLocalName(int index) {
+        return xmlReader.getAttributeLocalName(index);
     }
 
     @Override
-    public String getAttributePrefix(int i) {
-        return "";
+    public String getAttributePrefix(int index) {
+        return xmlReader.getAttributePrefix(index);
     }
 
     @Override
-    public String getAttributeType(int i) {
-        return "";
+    public String getAttributeType(int index) {
+        return xmlReader.getAttributeType(index);
     }
 
     @Override
-    public String getAttributeValue(int i) {
-        return "";
+    public String getAttributeValue(int index) {
+        return xmlReader.getAttributeValue(index);
     }
 
     @Override
-    public boolean isAttributeSpecified(int i) {
-        return false;
+    public boolean isAttributeSpecified(int index) {
+        return xmlReader.isAttributeSpecified(index);
     }
 
     @Override
     public int getNamespaceCount() {
-        return 0;
+        return xmlReader.getNamespaceCount();
     }
 
     @Override
-    public String getNamespacePrefix(int i) {
-        return "";
+    public String getNamespacePrefix(int index) {
+        return xmlReader.getNamespacePrefix(index);
     }
 
     @Override
-    public String getNamespaceURI(int i) {
-        return "";
+    public String getNamespaceURI(int index) {
+        return xmlReader.getNamespaceURI(index);
     }
 
     @Override
     public NamespaceContext getNamespaceContext() {
-        return null;
+        return xmlReader.getNamespaceContext();
     }
 
     @Override
     public int getEventType() {
-        return 0;
+        return xmlReader.getEventType();
     }
 
     @Override
     public String getText() {
-        return "";
+        return xmlReader.getText();
     }
 
     @Override
     public char[] getTextCharacters() {
-        return new char[0];
+        return xmlReader.getTextCharacters();
     }
 
     @Override
-    public int getTextCharacters(int i, char[] chars, int i1, int i2) throws XMLStreamException {
-        return 0;
+    public int getTextCharacters(int sourceStart, char[] target, int targetStart, int length) throws XMLStreamException {
+        return xmlReader.getTextCharacters(sourceStart, target, targetStart, length);
     }
 
     @Override
     public int getTextStart() {
-        return 0;
+        return xmlReader.getTextStart();
     }
 
     @Override
     public int getTextLength() {
-        return 0;
+        return xmlReader.getTextLength();
     }
 
     @Override
     public String getEncoding() {
-        return "";
+        return xmlReader.getEncoding();
     }
 
     @Override
     public boolean hasText() {
-        return false;
+        return xmlReader.hasText();
     }
 
     @Override
     public Location getLocation() {
-        return null;
+        return xmlReader.getLocation();
     }
 
     @Override
     public QName getName() {
-        return null;
+        return xmlReader.getName();
     }
 
     @Override
     public String getLocalName() {
-        return "";
+        return xmlReader.getLocalName();
     }
 
     @Override
     public boolean hasName() {
-        return false;
+        return xmlReader.hasName();
     }
 
     @Override
     public String getNamespaceURI() {
-        return "";
+        return xmlReader.getNamespaceURI();
     }
 
     @Override
     public String getPrefix() {
-        return "";
+        return xmlReader.getPrefix();
     }
 
     @Override
     public String getVersion() {
-        return "";
+        return xmlReader.getVersion();
     }
 
     @Override
     public boolean isStandalone() {
-        return false;
+        return xmlReader.isStandalone();
     }
 
     @Override
     public boolean standaloneSet() {
-        return false;
+        return xmlReader.standaloneSet();
     }
 
     @Override
     public String getCharacterEncodingScheme() {
-        return "";
+        return xmlReader.getCharacterEncodingScheme();
     }
 
     @Override
     public String getPITarget() {
-        return "";
+        return xmlReader.getPITarget();
     }
 
     @Override
     public String getPIData() {
-        return "";
+        return xmlReader.getPIData();
+    }
+
+    /**
+     * Gets the underlying XMLStreamReader
+     * @return the wrapped XMLStreamReader
+     */
+    public XMLStreamReader getXmlReader() {
+        return xmlReader;
     }
 }

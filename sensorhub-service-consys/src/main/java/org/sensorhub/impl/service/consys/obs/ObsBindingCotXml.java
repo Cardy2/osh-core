@@ -14,11 +14,7 @@ Copyright (C) 2020 Sensia Software LLC. All Rights Reserved.
 
 package org.sensorhub.impl.service.consys.obs;
 
-import com.ctc.wstx.api.WstxOutputProperties;
 import com.google.common.collect.Sets;
-import com.google.gson.stream.JsonReader;
-import com.google.gson.stream.JsonToken;
-import com.google.gson.stream.JsonWriter;
 import org.sensorhub.api.common.BigId;
 import org.sensorhub.api.common.IdEncoders;
 import org.sensorhub.api.data.IDataStreamInfo;
@@ -33,23 +29,16 @@ import org.sensorhub.impl.service.consys.ServiceErrors;
 import org.sensorhub.impl.service.consys.obs.ObsHandler.ObsHandlerContextData;
 import org.sensorhub.impl.service.consys.resource.*;
 import org.sensorhub.utils.SWEDataUtils;
-import org.vast.cdm.common.DataStreamWriter;
 import org.vast.data.DataBlockMixed;
 import org.vast.data.XMLEncodingImpl;
-import org.vast.swe.BinaryDataWriter;
 import org.vast.swe.SWEConstants;
 import org.vast.swe.ScalarIndexer;
 import org.vast.swe.fast.*;
 import org.vast.swe.helper.GeoPosHelper;
 import net.opengis.swe.v20.DataBlock;
-import org.sensorhub.api.data.DataEvent;
-import org.vast.util.ReaderException;
 import org.vast.xml.DOMHelper;
 import net.opengis.swe.v20.DataRecord;
-import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamReader;
-import javax.xml.stream.XMLStreamWriter;
 import org.vast.swe.helper.CoTHelper;
 import java.io.IOException;
 import java.io.InputStream;
@@ -66,13 +55,9 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
     ObsHandlerContextData contextData;
     IObsStore obsStore;
     XmlDataParser resultReader;
-    CotDataReader cotReader; // unused...
-    CotDataWriter cotWriter;
     Map<BigId, AbstractDataWriter> resultWriters;
     DOMHelper dom;
     ScalarIndexer timeStampIndexer;
-    XMLOutputFactory factory = XMLOutputFactory.newInstance();
-    OutputStream os;
     IFoiStore foiStore;
     protected DataRecord dataRec;
 
@@ -87,6 +72,7 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
         super(ctx, idEncoders, forReading);
         this.contextData = (ObsHandlerContextData)ctx.getData();
         this.obsStore = obsStore;
+
 
         dom = new DOMHelper();
 
@@ -106,6 +92,7 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
             // otherwise we'll do it later
             if (contextData != null && contextData.dsInfo != null)
             {
+                var os = ctx.getOutputStream();
                 var resultWriter = getSweCommonWriter(contextData.dsInfo, os);
                 resultWriters.put(ctx.getParentID(), resultWriter);
             }
@@ -210,33 +197,78 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
             var component = dataStream.getRecordStructure().getComponent(i);
             if (LOCATION_DEFINITIONS.contains(component.getDefinition())) {
                 // This is how we know we have location components in the data structure
-                // So we can save this and parse specifically the location components into GeoJSON
                 locationComponents.add(i);
             }
         }
 
-        double longitude = 0;
-        double latitude = 0;
+        double longitude = 0.0;
+        double latitude = 0.0;
+        double hae = 9999999.0; // Default unknown altitude
+        double ce = 9999999.0;  // Default unknown circular error
+        double le = 9999999.0;  // Default unknown linear error
 
+        // Extract location data from observation result
         for (int index : locationComponents) {
             var locationDataBlock = ((DataBlockMixed) obs.getResult()).getUnderlyingObject()[index];
-            // You'll still need to check if these are real values and not null
-            latitude = locationDataBlock.getDoubleValue(0);
-            longitude = locationDataBlock.getDoubleValue(1);
+            if (locationDataBlock != null && locationDataBlock.getAtomCount() >= 2) {
+                latitude = locationDataBlock.getDoubleValue(0);
+                longitude = locationDataBlock.getDoubleValue(1);
+                if (locationDataBlock.getAtomCount() >= 3) {
+                    hae = locationDataBlock.getDoubleValue(2);
+                }
+            }
         }
 
         var obsId = idEncoders.getObsIdEncoder().encodeID(key);
-
         var obsName = dataStream.getOutputName();
 
-        if (!(longitude == 0.0 && latitude == 0.0)) {
-            factory.setProperty(WstxOutputProperties.P_OUTPUT_VALIDATE_STRUCTURE, false);
-            XMLOutputFactory factory = XMLOutputFactory.newInstance();
-            xmlWriter = (CotDataWriter) factory.createXMLStreamWriter(System.out);
-            xmlWriter.writeStartElement("<detail>");
+        // Format timestamps in ISO8601 format
+        var timeFormat = new org.vast.util.DateTimeFormat();
+        String timeStr = timeFormat.formatIso(obs.getPhenomenonTime().toEpochMilli() / 1000.0, 0);
+        String startStr = timeStr; // Use phenomenon time as start
+        // Calculate stale time (default to 1 hour after start if not specified)
+        long staleTimeMs = obs.getPhenomenonTime().toEpochMilli() + (3600 * 1000);
+        String staleStr = timeFormat.formatIso(staleTimeMs / 1000.0, 0);
 
-            cotWriter.flush();
+        // Generate COT type from observation name (default to a generic type if not available)
+        String cotType = "a-u-G"; // Default: unknown, general
+        if (obsName != null && !obsName.isEmpty()) {
+            // Simple type generation - can be enhanced based on observation characteristics
+            cotType = "a-u-G-O-" + obsName.replaceAll("[^a-zA-Z0-9]", "-");
         }
+
+        // Write COT event element with attributes
+        xmlWriter.writeStartElement("event");
+        xmlWriter.writeAttribute("version", "2.0");
+        xmlWriter.writeAttribute("uid", obsId);
+        xmlWriter.writeAttribute("type", cotType);
+        xmlWriter.writeAttribute("time", timeStr);
+        xmlWriter.writeAttribute("start", startStr);
+        xmlWriter.writeAttribute("stale", staleStr);
+        xmlWriter.writeAttribute("how", "h-g-i-g-o"); // Human-GPS-Input-GPS-Output
+
+        // Write point element with attributes
+        xmlWriter.writeStartElement("point");
+        xmlWriter.writeAttribute("lat", String.valueOf(latitude));
+        xmlWriter.writeAttribute("lon", String.valueOf(longitude));
+        xmlWriter.writeAttribute("hae", String.valueOf(hae));
+        xmlWriter.writeAttribute("ce", String.valueOf(ce));
+        xmlWriter.writeAttribute("le", String.valueOf(le));
+        xmlWriter.writeEndElement(); // point
+
+        // Write detail element (optional)
+        xmlWriter.writeStartElement("detail");
+        
+        // Write remarks with source information
+        xmlWriter.writeStartElement("remarks");
+        xmlWriter.writeCharacters("Source: " + (obsName != null ? obsName : "OpenSensorHub"));
+        xmlWriter.writeEndElement(); // remarks
+
+        // Close detail element
+        xmlWriter.writeEndElement(); // detail
+
+        // Close event element
+        xmlWriter.writeEndElement(); // event
     }
 
 
@@ -295,24 +327,35 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
     }
 
 
+//    @Override
+//    public IObsData deserialize() throws IOException {
+//        return null;
+//    }
+//
+//    @Override
+//    public void serialize(BigId key, IObsData res, boolean showLinks) throws IOException, XMLStreamException {
+//
+//    }
+
     @Override
     public void startCollection() throws XMLStreamException {
-
-        // if we're reading, just skip to the items array
-        // calls to deserialize() will take it from there
-        while (xmlReader.hasNext()) {
-            var propName = xmlReader.getLocalName();
-            if (propName.equals(getItemsPropertyName()))
-                return;
-            else
-                xmlReader.next();
+        if (cotReader != null) {
+            // if we're reading, just skip to the items array
+            // calls to deserialize() will take it from there
+            while (cotReader.hasNext()) {
+                cotReader.next();
+                var propName = cotReader.getLocalName();
+                if (propName != null && propName.equals(getItemsPropertyName()))
+                    return;
+            }
         }
     }
 
 
     @Override
     public void endCollection(Collection<ResourceLink> links) throws IOException, XMLStreamException {
-        xmlWriter.close();
-        xmlWriter.flush();
+        if (cotWriter != null) {
+            cotWriter.flush();
+        }
     }
 }

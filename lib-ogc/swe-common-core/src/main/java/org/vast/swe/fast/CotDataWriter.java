@@ -15,6 +15,7 @@ Copyright (C) 2012-2015 Sensia Software LLC. All Rights Reserved.
 package org.vast.swe.fast;
 
 import com.ctc.wstx.api.WstxOutputProperties;
+import com.ctc.wstx.stax.WstxOutputFactory;
 import com.google.gson.FormattingStyle;
 import com.google.gson.Strictness;
 import net.opengis.swe.v20.*;
@@ -39,22 +40,18 @@ import java.util.Set;
 
 /**
  * <p>
- * New implementation of XML data writer with better efficiency since the 
- * write tree is pre-computed during init instead of being re-evaluated
- * while iterating through the component tree.
+ * COT (Cursor on Target) XML data writer that implements XMLStreamWriter
+ * for writing COT format XML events. This writer wraps an underlying XMLStreamWriter
+ * and delegates all XML writing operations to it.
  * </p>
  *
  * @author Ashley Poteau
  * @since Oct 31, 2025
  */
-// xmlstreamwriter
 public class CotDataWriter implements XMLStreamWriter {
     static final String COT_ERROR = "Error writing XML stream for ";
     
     protected XMLStreamWriter xmlWriter;
-    protected String namespace;
-    protected String prefix;
-    protected Map<String, XmlDataWriter.IntegerWriter> countWriters = new HashMap<>();
     private Strictness strictness = Strictness.LEGACY_STRICT;
     private boolean serializeNulls = true;
     private FormattingStyle formattingStyle;
@@ -63,6 +60,25 @@ public class CotDataWriter implements XMLStreamWriter {
     private String formattedColon;
     private String formattedComma;
     private boolean usesEmptyNewlineAndIndent;
+
+    /**
+     * Creates a new CotDataWriter that wraps the given XMLStreamWriter
+     * @param xmlWriter the underlying XMLStreamWriter to delegate to
+     */
+    public CotDataWriter(XMLStreamWriter xmlWriter) {
+        this.xmlWriter = Objects.requireNonNull(xmlWriter, "xmlWriter cannot be null");
+    }
+
+    /**
+     * Creates a new CotDataWriter for the given OutputStream
+     * @param os the OutputStream to write to
+     * @throws XMLStreamException if there's an error creating the XMLStreamWriter
+     */
+    public CotDataWriter(OutputStream os) throws XMLStreamException {
+        XMLOutputFactory factory = XMLOutputFactory.newInstance();
+        factory.setProperty(WstxOutputProperties.P_OUTPUT_VALIDATE_STRUCTURE, false);
+        this.xmlWriter = factory.createXMLStreamWriter(os);
+    }
 
     public final void setStrictness(Strictness strictness) {
         this.strictness = Objects.requireNonNull(strictness);
@@ -73,7 +89,6 @@ public class CotDataWriter implements XMLStreamWriter {
     }
 
     public final void setSerializeNulls(boolean serializeNulls) {
-
         this.serializeNulls = serializeNulls;
     }
 
@@ -113,163 +128,170 @@ public class CotDataWriter implements XMLStreamWriter {
     }
 
     @Override
-    public void writeStartElement(String s) throws XMLStreamException {
-
+    public void writeStartElement(String localName) throws XMLStreamException {
+        xmlWriter.writeStartElement(localName);
     }
 
     @Override
-    public void writeStartElement(String s, String s1) throws XMLStreamException {
-
+    public void writeStartElement(String namespaceURI, String localName) throws XMLStreamException {
+        xmlWriter.writeStartElement(namespaceURI, localName);
     }
 
     @Override
-    public void writeStartElement(String s, String s1, String s2) throws XMLStreamException {
-
+    public void writeStartElement(String prefix, String localName, String namespaceURI) throws XMLStreamException {
+        xmlWriter.writeStartElement(prefix, localName, namespaceURI);
     }
 
     @Override
-    public void writeEmptyElement(String s, String s1) throws XMLStreamException {
-
+    public void writeEmptyElement(String namespaceURI, String localName) throws XMLStreamException {
+        xmlWriter.writeEmptyElement(namespaceURI, localName);
     }
 
     @Override
-    public void writeEmptyElement(String s, String s1, String s2) throws XMLStreamException {
-
+    public void writeEmptyElement(String prefix, String localName, String namespaceURI) throws XMLStreamException {
+        xmlWriter.writeEmptyElement(prefix, localName, namespaceURI);
     }
 
     @Override
-    public void writeEmptyElement(String s) throws XMLStreamException {
-
+    public void writeEmptyElement(String localName) throws XMLStreamException {
+        xmlWriter.writeEmptyElement(localName);
     }
 
     @Override
     public void writeEndElement() throws XMLStreamException {
-
+        xmlWriter.writeEndElement();
     }
 
     @Override
     public void writeEndDocument() throws XMLStreamException {
-
+        xmlWriter.writeEndDocument();
     }
 
     @Override
     public void close() throws XMLStreamException {
-
+        xmlWriter.close();
     }
 
     @Override
     public void flush() throws XMLStreamException {
-
+        xmlWriter.flush();
     }
 
     @Override
-    public void writeAttribute(String s, String s1) throws XMLStreamException {
-
+    public void writeAttribute(String localName, String value) throws XMLStreamException {
+        xmlWriter.writeAttribute(localName, value);
     }
 
     @Override
-    public void writeAttribute(String s, String s1, String s2, String s3) throws XMLStreamException {
-
+    public void writeAttribute(String prefix, String namespaceURI, String localName, String value) throws XMLStreamException {
+        xmlWriter.writeAttribute(prefix, namespaceURI, localName, value);
     }
 
     @Override
-    public void writeAttribute(String s, String s1, String s2) throws XMLStreamException {
-
+    public void writeAttribute(String namespaceURI, String localName, String value) throws XMLStreamException {
+        xmlWriter.writeAttribute(namespaceURI, localName, value);
     }
 
     @Override
-    public void writeNamespace(String s, String s1) throws XMLStreamException {
-
+    public void writeNamespace(String prefix, String namespaceURI) throws XMLStreamException {
+        xmlWriter.writeNamespace(prefix, namespaceURI);
     }
 
     @Override
-    public void writeDefaultNamespace(String s) throws XMLStreamException {
-
+    public void writeDefaultNamespace(String namespaceURI) throws XMLStreamException {
+        xmlWriter.writeDefaultNamespace(namespaceURI);
     }
 
     @Override
-    public void writeComment(String s) throws XMLStreamException {
-
+    public void writeComment(String data) throws XMLStreamException {
+        xmlWriter.writeComment(data);
     }
 
     @Override
-    public void writeProcessingInstruction(String s) throws XMLStreamException {
-
+    public void writeProcessingInstruction(String target) throws XMLStreamException {
+        xmlWriter.writeProcessingInstruction(target);
     }
 
     @Override
-    public void writeProcessingInstruction(String s, String s1) throws XMLStreamException {
-
+    public void writeProcessingInstruction(String target, String data) throws XMLStreamException {
+        xmlWriter.writeProcessingInstruction(target, data);
     }
 
     @Override
-    public void writeCData(String s) throws XMLStreamException {
-
+    public void writeCData(String data) throws XMLStreamException {
+        xmlWriter.writeCData(data);
     }
 
     @Override
-    public void writeDTD(String s) throws XMLStreamException {
-
+    public void writeDTD(String dtd) throws XMLStreamException {
+        xmlWriter.writeDTD(dtd);
     }
 
     @Override
-    public void writeEntityRef(String s) throws XMLStreamException {
-
+    public void writeEntityRef(String name) throws XMLStreamException {
+        xmlWriter.writeEntityRef(name);
     }
 
     @Override
     public void writeStartDocument() throws XMLStreamException {
-
+        xmlWriter.writeStartDocument();
     }
 
     @Override
-    public void writeStartDocument(String s) throws XMLStreamException {
-
+    public void writeStartDocument(String version) throws XMLStreamException {
+        xmlWriter.writeStartDocument(version);
     }
 
     @Override
-    public void writeStartDocument(String s, String s1) throws XMLStreamException {
-
+    public void writeStartDocument(String encoding, String version) throws XMLStreamException {
+        xmlWriter.writeStartDocument(encoding, version);
     }
 
     @Override
-    public void writeCharacters(String s) throws XMLStreamException {
-
+    public void writeCharacters(String text) throws XMLStreamException {
+        xmlWriter.writeCharacters(text);
     }
 
     @Override
-    public void writeCharacters(char[] chars, int i, int i1) throws XMLStreamException {
-
+    public void writeCharacters(char[] text, int start, int len) throws XMLStreamException {
+        xmlWriter.writeCharacters(text, start, len);
     }
 
     @Override
-    public String getPrefix(String s) throws XMLStreamException {
-        return "";
+    public String getPrefix(String uri) throws XMLStreamException {
+        return xmlWriter.getPrefix(uri);
     }
 
     @Override
-    public void setPrefix(String s, String s1) throws XMLStreamException {
-
+    public void setPrefix(String prefix, String uri) throws XMLStreamException {
+        xmlWriter.setPrefix(prefix, uri);
     }
 
     @Override
-    public void setDefaultNamespace(String s) throws XMLStreamException {
-
+    public void setDefaultNamespace(String uri) throws XMLStreamException {
+        xmlWriter.setDefaultNamespace(uri);
     }
 
     @Override
-    public void setNamespaceContext(NamespaceContext namespaceContext) throws XMLStreamException {
-
+    public void setNamespaceContext(NamespaceContext context) throws XMLStreamException {
+        xmlWriter.setNamespaceContext(context);
     }
 
     @Override
     public NamespaceContext getNamespaceContext() {
-        return null;
+        return xmlWriter.getNamespaceContext();
     }
 
     @Override
-    public Object getProperty(String s) throws IllegalArgumentException {
-        return null;
+    public Object getProperty(String name) throws IllegalArgumentException {
+        return xmlWriter.getProperty(name);
     }
 
+    /**
+     * Gets the underlying XMLStreamWriter
+     * @return the wrapped XMLStreamWriter
+     */
+    public XMLStreamWriter getXmlWriter() {
+        return xmlWriter;
+    }
 }
