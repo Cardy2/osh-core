@@ -14,24 +14,21 @@ Copyright (C) 2020 Sensia Software LLC. All Rights Reserved.
 
 package org.sensorhub.impl.service.consys.resource;
 
-import com.google.gson.Strictness;
-import com.google.gson.stream.JsonReader;
 import org.sensorhub.api.common.IdEncoders;
 import org.vast.swe.fast.CotDataReader;
 import org.vast.swe.fast.CotDataWriter;
-import org.vast.xml.XMLImplFinder;
 
 import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamReader;
-import javax.xml.stream.XMLStreamWriter;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Set;
 
 
 /**
  * <p>
- * Base class for all XML resource formatters
+ * Base class for all COT XML resource formatters.
+ * Uses CotDataWriter (extends XmlDataWriter/AbstractDataWriter) and 
+ * CotDataReader (extends XmlDataParser) for COT format support.
  * </p>
  * 
  * @param <K> Resource Key
@@ -45,11 +42,8 @@ public abstract class ResourceBindingCotXml<K, V> extends ResourceBinding<K, V>
     public static final String INVALID_XML_ERROR_MSG = "Invalid XML: ";
     public static final String MISSING_PROP_ERROR_MSG = "Missing property: ";
 
-//    protected final XMLStreamReader xmlReader;
-//    protected final XMLStreamWriter xmlWriter;
-
-    protected final CotDataReader xmlReader;
-    protected final CotDataWriter xmlWriter;
+    protected final CotDataReader cotReader;
+    protected final CotDataWriter cotWriter;
 
     protected boolean isCollection;
 
@@ -64,22 +58,20 @@ public abstract class ResourceBindingCotXml<K, V> extends ResourceBinding<K, V>
         {
             if (forReading)
             {
-                var factory = XMLImplFinder.getStaxInputFactory();
                 var is = new BufferedInputStream(ctx.getInputStream());
-                xmlReader = (CotDataReader) factory.createXMLStreamReader(is, StandardCharsets.UTF_8.name());
-                xmlWriter = null;
+                cotReader = getCotReader(is);
+                cotWriter = null;
             }
             else
             {
-                var factory = XMLImplFinder.getStaxOutputFactory();
-                var os = ctx.getOutputStream();//new BufferedOutputStream(ctx.getOutputStream());
-                xmlWriter = (CotDataWriter) factory.createXMLStreamWriter(os, StandardCharsets.UTF_8.name());
-                xmlReader = null;
+                var os = ctx.getOutputStream();
+                cotWriter = getCotWriter(os, null);
+                cotReader = null;
             }
         }
-        catch (XMLStreamException e)
+        catch (Exception e)
         {
-            throw new IOException("Error initializing XML bindings", e);
+            throw new IOException("Error initializing COT XML bindings", e);
         }
     }
 
@@ -89,48 +81,58 @@ public abstract class ResourceBindingCotXml<K, V> extends ResourceBinding<K, V>
 
     protected CotDataReader getCotReader(InputStream is) throws IOException
     {
-        var osr = new InputStreamReader(is, StandardCharsets.UTF_8);
-        return new CotDataReader(osr);
+        CotDataReader reader = new CotDataReader();
+        reader.setInput(is);
+        return reader;
     }
 
     protected CotDataWriter getCotWriter(OutputStream os, PropertyFilter propFilter) throws IOException
     {
-        CotDataWriter writer = new CotDataWriter();
-        var osw = new OutputStreamWriter(os, StandardCharsets.UTF_8);
-        if (propFilter != null) {
-            this.excludedProps = propFilter.getExcludedProps();
-            this.includedProps = propFilter.getIncludedProps();
+        try {
+            CotDataWriter writer = new CotDataWriter();
+            writer.setOutput(os);
+            if (propFilter != null) {
+                this.excludedProps = propFilter.getExcludedProps();
+                this.includedProps = propFilter.getIncludedProps();
+            }
+            return writer;
+        } catch (Exception e) {
+            throw new IOException("Error creating COT writer", e);
         }
-//        else
-//            writer = new JsonInliningWriter(osw);
-
-        writer.setStrictness(Strictness.LENIENT);
-        writer.setSerializeNulls(false);
-        writer.setIndent(INDENT);
-        return writer;
     }
 
 
     @Override
     public V deserialize() throws IOException
     {
-        return deserialize(this.xmlReader);
+        if (cotReader == null) {
+            throw new IllegalStateException("Cannot deserialize: COT reader not initialized");
+        }
+        return deserialize(cotReader);
     }
 
     @Override
     public void serialize(K key, V res, boolean showLinks) throws IOException, XMLStreamException {
-        serialize(key, res, showLinks, this.xmlWriter);
+        if (cotWriter == null) {
+            throw new IllegalStateException("Cannot serialize: COT writer not initialized");
+        }
+        serialize(key, res, showLinks, cotWriter);
     }
 
     @Override
     public void startCollection() throws IOException, XMLStreamException {
         isCollection = true;
-        startXMLCollection(xmlWriter);
+        if (cotWriter != null) {
+            cotWriter.startStream(true);
+        }
     }
 
-    protected void startXMLCollection(XMLStreamWriter xmlWriter) throws XMLStreamException {
-        xmlWriter.writeStartElement(getItemsPropertyName());
-        // xmlWriter.beginArray();
+    @Override
+    public void endCollection(Collection<ResourceLink> links) throws IOException, XMLStreamException {
+        if (cotWriter != null) {
+            cotWriter.endStream();
+            cotWriter.flush();
+        }
     }
 
     protected String getItemsPropertyName()

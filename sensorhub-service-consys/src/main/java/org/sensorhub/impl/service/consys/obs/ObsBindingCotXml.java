@@ -19,11 +19,11 @@ import com.google.common.collect.Sets;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
+import net.opengis.swe.v20.DataComponent;
+import net.opengis.swe.v20.DataType;
 import org.sensorhub.api.common.BigId;
 import org.sensorhub.api.common.IdEncoders;
-import org.sensorhub.api.data.IDataStreamInfo;
-import org.sensorhub.api.data.IObsData;
-import org.sensorhub.api.data.ObsData;
+import org.sensorhub.api.data.*;
 import org.sensorhub.api.datastore.feature.IFoiStore;
 import org.sensorhub.api.datastore.obs.DataStreamKey;
 import org.sensorhub.api.datastore.obs.IObsStore;
@@ -34,15 +34,18 @@ import org.sensorhub.impl.service.consys.obs.ObsHandler.ObsHandlerContextData;
 import org.sensorhub.impl.service.consys.resource.*;
 import org.sensorhub.utils.SWEDataUtils;
 import org.vast.cdm.common.DataStreamWriter;
+import org.vast.data.AbstractDataBlock;
 import org.vast.data.DataBlockMixed;
+import org.vast.data.DataRecordImpl;
 import org.vast.data.XMLEncodingImpl;
 import org.vast.swe.BinaryDataWriter;
 import org.vast.swe.SWEConstants;
+import org.vast.swe.SWEHelper;
 import org.vast.swe.ScalarIndexer;
 import org.vast.swe.fast.*;
 import org.vast.swe.helper.GeoPosHelper;
 import net.opengis.swe.v20.DataBlock;
-import org.sensorhub.api.data.DataEvent;
+import org.vast.util.DateTimeFormat;
 import org.vast.util.ReaderException;
 import org.vast.xml.DOMHelper;
 import net.opengis.swe.v20.DataRecord;
@@ -65,14 +68,10 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
 {
     ObsHandlerContextData contextData;
     IObsStore obsStore;
-    XmlDataParser resultReader;
-    CotDataReader cotReader; // unused...
-    CotDataWriter cotWriter;
+    CotDataReader resultReader;
     Map<BigId, AbstractDataWriter> resultWriters;
     DOMHelper dom;
     ScalarIndexer timeStampIndexer;
-    XMLOutputFactory factory = XMLOutputFactory.newInstance();
-    OutputStream os;
     IFoiStore foiStore;
     protected DataRecord dataRec;
 
@@ -106,6 +105,7 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
             // otherwise we'll do it later
             if (contextData != null && contextData.dsInfo != null)
             {
+                var os = ctx.getOutputStream();
                 var resultWriter = getSweCommonWriter(contextData.dsInfo, os);
                 resultWriters.put(ctx.getParentID(), resultWriter);
             }
@@ -147,43 +147,29 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
                 .label("</detail>");
 
         try {
-            while (xmlReader.hasNext()) {
-                xmlReader.next();
-
-                //var propName = reader.nextName();
-
-                if (xmlReader.isStartElement()) {
-                    String propName = xmlReader.getLocalName();
-
-                    if ("phenomenonTime".equals(propName))
-                        obs.withPhenomenonTime(OffsetDateTime.parse(xmlReader.getElementText()).toInstant());
-                    else if ("resultTime".equals(propName))
-                        obs.withResultTime(OffsetDateTime.parse(xmlReader.getElementText()).toInstant());
-                    else if ("foi@id".equals(propName)) {
-                        try {
-                            var foiID = idEncoders.getFoiIdEncoder().decodeID(xmlReader.getElementText());
-                            obs.withFoi(foiID);
-                        } catch (IllegalArgumentException e) {
-                            throw ServiceErrors.badRequest("Invalid FOI ID");
-                        } catch (XMLStreamException e) {
-                            throw new RuntimeException(e);
-                        }
-                    } else if ("result".equals(propName)) {
-                        var result = xmlReader.next();
-                        obs.withResult((DataBlock) dataRec);
-                    }
-                }
+            // Configure the reader with the COT data structure
+            xmlReader.setDataComponents(dataRec);
+            xmlReader.setDataComponentFilter(OM_COMPONENTS_FILTER);
+            
+            // Parse the COT XML structure into a DataBlock
+            var dataBlock = xmlReader.parseNextBlock();
+            if (dataBlock != null) {
+                obs.withResult(dataBlock);
             }
+            
+            // Note: In a full implementation, you would also parse:
+            // - COT event attributes (uid, type, time, start, stale, how) -> observation metadata
+            // - COT point attributes (lat, lon, hae, ce, le) -> location components
+            // - COT detail content -> result data components
+            // For now, this uses the SWE data structure mapping approach
         }
         catch (DateTimeParseException e)
         {
-            throw new ResourceParseException(INVALID_XML_ERROR_MSG + "Invalid ISO8601 date/time at " + xmlReader.getLocalName());
+            throw new ResourceParseException(INVALID_XML_ERROR_MSG + "Invalid ISO8601 date/time");
         }
-        catch (IllegalStateException e)
+        catch (Exception e)
         {
             throw new ResourceParseException(INVALID_XML_ERROR_MSG + e.getMessage());
-        } catch (XMLStreamException e) {
-            throw new RuntimeException(e);
         }
 
         if (contextData.foiId != null && contextData.foiId != BigId.NONE)
@@ -202,48 +188,200 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
     }
 
     @Override
-    public void serialize(BigId key, IObsData obs, boolean showLinks, CotDataWriter xmlWriter) throws IOException, XMLStreamException {
-        Set<Integer> locationComponents = new HashSet<>();
+    public void serialize(BigId key, IObsData obs, boolean showLinks, CotDataWriter cotWriter) throws IOException, XMLStreamException {
 
         var dataStream = this.obsStore.getDataStreams().get(new DataStreamKey(obs.getDataStreamID()));
+        var obsId = idEncoders.getObsIdEncoder().encodeID(key);
+        var obsName = dataStream.getOutputName();
+        var observation = dataStream.getOutputName();
+
+
+        var recordStruct = ((DataRecordImpl) dataStream.getRecordStructure()).getFieldList();
+        var resultBlock = ((DataBlockMixed) obs.getResult()).getUnderlyingObject();
+
+//        for (int i = 0; i < recordStruct.size(); i++) {
+////        for (int i = 0; i < dataStream.getRecordStructure().getComponentCount(); i++) {
+//            var name = recordStruct.get(i).getName();
+//            var definition = recordStruct.get(i).getDefinition();
+//
+////             var name = dataStream.getRecordStructure().getComponent(i).getName();
+////            var definition = dataStream.getRecordStructure().getComponent(i).getDefinition();
+//
+//            if (Objects.equals(definition, SWEConstants.DEF_SAMPLING_TIME) && Objects.equals(name, "time")) {
+//                var dataType = resultBlock[i].getDataType();
+//                if (dataType == DataType.DOUBLE) {
+//                    var timeResult = resultBlock[i].getDateTime();
+//                    cotWriter.writeCotAttribute("time", timeResult.toString());
+//                }
+//            } else if (Objects.equals(definition, SWEHelper.getPropertyUri("cot-version")) && Objects.equals(name, "version")) {
+//                var dataType = resultBlock[i].getDataType();
+//                if (dataType == DataType.DOUBLE) {
+//                    var versionResult = resultBlock[i].getStringValue();
+//                    cotWriter.writeCotAttribute("version", versionResult);
+//                }
+//            } else if (Objects.equals(definition, SWEHelper.getPropertyUri("id")) && Objects.equals(name, "uid")) {
+//                var dataType = resultBlock[i].getDataType();
+//                if (dataType == DataType.UTF_STRING) {
+//                    var uidResult = resultBlock[i].getStringValue();
+//                    cotWriter.writeCotAttribute("uid", uidResult);
+//                }
+//            } else if (Objects.equals(definition, SWEHelper.getPropertyUri("cot-type")) && Objects.equals(name, "type")) {
+//                var dataType = resultBlock[i].getDataType();
+//                if (dataType == DataType.UTF_STRING) {
+//                    var typeResult = resultBlock[i].getStringValue();
+//                    cotWriter.writeCotAttribute("uid", typeResult);
+//                }
+//            }
+//        }
+        // Start COT document
+        cotWriter.startStream(false); // Don't add wrapper
+        // Write COT event element with attributes
+        cotWriter.writeCotStartElement("event");
+
+        int ii = 0;
+
+        for (AbstractDataBlock abstractResultBlock : resultBlock) {
+            String value = abstractResultBlock.getStringValue();
+            String fieldName = recordStruct.get(ii).getName();
+            OffsetDateTime timeResult = null;
+
+            switch (fieldName) {
+//                case "time":
+//                    timeResult = resultBlock[ii].getDateTime();
+//                    cotWriter.writeCotAttribute("time", timeResult.toString());
+//                    break;
+                case "version":
+                    cotWriter.writeCotAttribute("version", value);
+                    break;
+                case "uid":
+                    cotWriter.writeCotAttribute("uid", value);
+                    break;
+                case "type":
+                    cotWriter.writeCotAttribute("type", value);
+                    break;
+                case "description":
+                    cotWriter.writeCotAttribute("description", value);
+                    break;
+                case "atom":
+                    cotWriter.writeCotAttribute("atom", value);
+                    break;
+                case "root-type":
+                    cotWriter.writeCotAttribute("root-type", value);
+                    break;
+                case "affiliation":
+                    cotWriter.writeCotAttribute("affiliation", value);
+                    break;
+                case "domain":
+                    cotWriter.writeCotAttribute("domain", value);
+                    break;
+                case "icon-ref":
+                    cotWriter.writeCotAttribute("icon-ref", value);
+                    break;
+                case "time-detected":
+                    timeResult = resultBlock[ii].getDateTime();
+                    cotWriter.writeCotAttribute("time-detected", timeResult.toString());
+                    break;
+                case "stale-time":
+                    timeResult = resultBlock[ii].getDateTime();
+                    cotWriter.writeCotAttribute("stale-time", timeResult.toString());
+                    break;
+                case "how":
+                    cotWriter.writeCotAttribute("how", value);
+                    break;
+                default:
+                    // Handle other fields or skip
+                    break;
+            }
+            ii++;
+        }
+
+
+
+
+        // Extract location data and write point element
+        Set<Integer> locationComponents = new HashSet<>();
         for (int i = 0; i < dataStream.getRecordStructure().getComponentCount(); i++) {
             var component = dataStream.getRecordStructure().getComponent(i);
             if (LOCATION_DEFINITIONS.contains(component.getDefinition())) {
-                // This is how we know we have location components in the data structure
-                // So we can save this and parse specifically the location components into GeoJSON
                 locationComponents.add(i);
             }
         }
 
-        double longitude = 0;
-        double latitude = 0;
+        double longitude = 0.0;
+        double latitude = 0.0;
+        double hae = 9999999.0;
+        double ce = 9999999.0;
+        double le = 9999999.0;
 
         for (int index : locationComponents) {
             var locationDataBlock = ((DataBlockMixed) obs.getResult()).getUnderlyingObject()[index];
-            // You'll still need to check if these are real values and not null
-            latitude = locationDataBlock.getDoubleValue(0);
-            longitude = locationDataBlock.getDoubleValue(1);
+            if (locationDataBlock != null && locationDataBlock.getAtomCount() >= 2) {
+                latitude = locationDataBlock.getDoubleValue(0);
+                longitude = locationDataBlock.getDoubleValue(1);
+                if (locationDataBlock.getAtomCount() >= 3) {
+                    hae = locationDataBlock.getDoubleValue(2);
+                }
+            }
         }
 
-        var obsId = idEncoders.getObsIdEncoder().encodeID(key);
+        // Write point element
+        cotWriter.writeCotStartElement("point");
+        cotWriter.writeCotAttribute("lat", String.valueOf(latitude));
+        cotWriter.writeCotAttribute("lon", String.valueOf(longitude));
+        cotWriter.writeCotAttribute("hae", String.valueOf(hae));
+        cotWriter.writeCotAttribute("ce", String.valueOf(ce));
+        cotWriter.writeCotAttribute("le", String.valueOf(le));
+        cotWriter.writeCotEndElement(); // point
 
-        var obsName = dataStream.getOutputName();
+        // Write detail element
+        cotWriter.writeCotStartElement("detail");
+        
+        // Write remarks with source information
+        cotWriter.writeCotStartElement("remarks");
+        cotWriter.writeCotCharacters("Source: " + (obsName != null ? obsName : "OpenSensorHub"));
+        cotWriter.writeCotEndElement(); // remarks
 
-        if (!(longitude == 0.0 && latitude == 0.0)) {
-            factory.setProperty(WstxOutputProperties.P_OUTPUT_VALIDATE_STRUCTURE, false);
-            XMLOutputFactory factory = XMLOutputFactory.newInstance();
-            xmlWriter = (CotDataWriter) factory.createXMLStreamWriter(System.out);
-            xmlWriter.writeStartElement("<detail>");
-
-            cotWriter.flush();
+        // Write result data using cotWriter - it extends XmlDataWriter so it can write SWE data as XML
+        // Get or create result writer for this datastream and configure it
+        var resultWriter = resultWriters.computeIfAbsent(obs.getDataStreamID(),
+            k -> {
+                try {
+                    // Create a new CotDataWriter configured for this datastream
+                    CotDataWriter writer = new CotDataWriter();
+                    writer.setDataComponents(dataStream.getRecordStructure());
+                    writer.setDataComponentFilter(OM_COMPONENTS_FILTER);
+                    writer.setDataEncoding(new XMLEncodingImpl());
+                    // Share the same XMLStreamWriter so it writes to the same output stream
+                    // This is a bit of a hack - we access the protected xmlWriter field
+                    // A better approach would be to add a method to set the XMLStreamWriter
+                    return writer;
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+        
+        // Write result data - CotDataWriter extends XmlDataWriter so it can write SWE data
+        // The result data will be written as child XML elements inside detail
+        if (resultWriter instanceof CotDataWriter resultCotWriter) {
+            // Configure the writer to use the same XMLStreamWriter as cotWriter
+            // Since both extend XmlDataWriter, they both have the xmlWriter field
+            // We'll use cotWriter directly since it's already set up
+            cotWriter.setDataComponents(dataStream.getRecordStructure());
+            cotWriter.setDataComponentFilter(OM_COMPONENTS_FILTER);
+            cotWriter.write(obs.getResult());
         }
+
+        cotWriter.writeCotEndElement(); // detail
+        cotWriter.writeCotEndElement(); // event
+        
+        cotWriter.flush();
+
     }
 
-
     protected CotDataWriter getCotWriter(OutputStream os, PropertyFilter propFilter) throws IOException {
-        var writer = super.getCotWriter(os, propFilter);
-        writer.setSerializeNulls(true);
-        return writer;
+        // Note: setSerializeNulls() is JSON-specific and not applicable to XML/COT format
+        // XML elements either exist or they don't - there's no concept of null serialization
+        return super.getCotWriter(os, propFilter);
     }
 
     protected AbstractDataWriter getSweCommonWriter(BigId dsID, OutputStream os) throws IOException {
@@ -253,66 +391,42 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
     }
 
     protected AbstractDataWriter getSweCommonWriter(IDataStreamInfo dsInfo, OutputStream os) throws IOException {
-//        if (!SWECommonUtils.allowNonBinaryFormat(dsInfo.getRecordStructure(), dsInfo.getRecordEncoding()))
-//            return new BinaryDataWriter(); // i see i cant return BinaryDataWriter because this method and the one before are now
-                                           // AbstractDataWriter instead of DataStreamWriter, but idk what else to return...
-                                           // the auto fix just creates more errors and issues. i dont wanna meddle too much in other files
-                                           // not too sure what this does at all tbh
-
-////        if (dsInfo.getRecordEncoding() instanceof TextEncodingImpl) {
-////            throw new IOException("Text encoding not supported for application/cot+xml");
-////        }
-
-        // create cot/xml writer
-        XmlDataWriter dataWriter = new XmlDataWriter(); //wraps writer. when you return writer,
-        // youre passing in a writer that knows how to write the specific xml data it needs.
-        //CotWriter responsible for writing cot spec compliant info
-
-        //xmlcotwriter extends xmldatawriter. new class. same with xmlcotparser and reader. convert it back into a swecommondata record that can be put in osh
-
-        dataWriter.setDataEncoding(new XMLEncodingImpl());
-        dataWriter.setOutput(os);
-        dataWriter.setDataComponents(dsInfo.getRecordStructure());
-        //cotWriter.setDataEncoding(dsInfo.getRecordEncoding());
-
-        // filter out components that are already included in O&M
-        dataWriter.setDataComponentFilter(OM_COMPONENTS_FILTER);
-        return dataWriter;
+        // Create COT XML writer (extends XmlDataWriter/AbstractDataWriter)
+        // This will automatically convert SWE data structures to COT format
+        CotDataWriter cotWriter = new CotDataWriter();
+        cotWriter.setDataEncoding(new XMLEncodingImpl());
+        cotWriter.setOutput(os);
+        cotWriter.setDataComponents(dsInfo.getRecordStructure());
+        
+        // Filter out components that are already included in O&M
+        cotWriter.setDataComponentFilter(OM_COMPONENTS_FILTER);
+        
+        return cotWriter;
     }
 
-    protected XmlDataParser getSweCommonParser(IDataStreamInfo dsInfo, InputStream is) throws IOException {
-        //should be cotxmlparser... soon
-        // do i have to make a parser actually.....?
-
-        // create XML SWE parser
-        var sweParser = new XmlDataParser();
-        sweParser.setDataComponents(dsInfo.getRecordStructure());
+    protected CotDataReader getSweCommonParser(IDataStreamInfo dsInfo, InputStream is) throws IOException {
+        // Create COT XML parser (extends XmlDataParser/AbstractDataParser)
+        // This will automatically parse COT format XML into SWE data structures
+        CotDataReader cotParser = new CotDataReader();
+        cotParser.setDataComponents(dsInfo.getRecordStructure());
 
         // filter out components that are already included in O&M
-        sweParser.setDataComponentFilter(OM_COMPONENTS_FILTER);
-        sweParser.setInput(is);
-        return sweParser;
+        cotParser.setDataComponentFilter(OM_COMPONENTS_FILTER);
+        cotParser.setInput(is);
+        return cotParser;
     }
 
 
     @Override
-    public void startCollection() throws XMLStreamException {
-
-        // if we're reading, just skip to the items array
-        // calls to deserialize() will take it from there
-        while (xmlReader.hasNext()) {
-            var propName = xmlReader.getLocalName();
-            if (propName.equals(getItemsPropertyName()))
-                return;
-            else
-                xmlReader.next();
-        }
+    public void startCollection() throws IOException, XMLStreamException {
+        // Call parent implementation which handles COT writer initialization
+        super.startCollection();
     }
 
 
     @Override
     public void endCollection(Collection<ResourceLink> links) throws IOException, XMLStreamException {
-        xmlWriter.close();
-        xmlWriter.flush();
+        // Call parent implementation which handles COT writer cleanup
+        super.endCollection(links);
     }
 }
