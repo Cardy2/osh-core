@@ -118,7 +118,7 @@ public class SWECommonUtils
             {
                 return defaultEncoding instanceof TextEncoding ? defaultEncoding : new TextEncodingImpl();
             } 
-            else if (format.isOneOf(ResourceFormat.SWE_XML, ResourceFormat.TEXT_XML))
+            else if (format.isOneOf(ResourceFormat.SWE_XML, ResourceFormat.COT_XML, ResourceFormat.TEXT_XML))
             {
                 return new XMLEncodingImpl();
             }

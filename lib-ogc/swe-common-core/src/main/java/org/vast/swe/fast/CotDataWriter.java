@@ -15,7 +15,6 @@ Copyright (C) 2012-2015 Sensia Software LLC. All Rights Reserved.
 package org.vast.swe.fast;
 
 import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamWriter;
 import java.io.IOException;
 
 
@@ -30,8 +29,8 @@ import java.io.IOException;
  * @since Oct 31, 2025
  */
 public class CotDataWriter extends XmlDataWriter {
-    static final String COT_ERROR = "Error writing COT XML stream for ";
-    
+//    static final String COT_ERROR = "Error writing COT XML stream for ";
+
     @Override
     public void startStream(boolean addWrapper) throws IOException {
         try {
@@ -53,7 +52,7 @@ public class CotDataWriter extends XmlDataWriter {
         if (xmlWriter == null) {
             throw new IllegalStateException("XMLStreamWriter not initialized. Call setOutput() first.");
         }
-        writeStartElement(localName);
+        xmlWriter.writeStartElement(localName);
     }
     
     /**
@@ -89,8 +88,8 @@ public class CotDataWriter extends XmlDataWriter {
     /**
      * Gets the underlying XMLStreamWriter for advanced operations
      */
-    public XMLStreamWriter getXmlWriter() {
-        return xmlWriter;
-    }
+//    public XMLStreamWriter getXmlWriter() {
+//        return xmlWriter;
+//    }
 
 }

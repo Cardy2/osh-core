@@ -82,6 +82,7 @@ public abstract class ResourceBindingCotXml<K, V> extends ResourceBinding<K, V>
     protected CotDataReader getCotReader(InputStream is) throws IOException
     {
         CotDataReader reader = new CotDataReader();
+        reader.setDataEncoding(new org.vast.data.XMLEncodingImpl());
         reader.setInput(is);
         return reader;
     }
@@ -90,6 +91,7 @@ public abstract class ResourceBindingCotXml<K, V> extends ResourceBinding<K, V>
     {
         try {
             CotDataWriter writer = new CotDataWriter();
+            writer.setDataEncoding(new org.vast.data.XMLEncodingImpl());
             writer.setOutput(os);
             if (propFilter != null) {
                 this.excludedProps = propFilter.getExcludedProps();
