@@ -52,7 +52,6 @@ import java.util.Set;
 public class CotDataWriter extends XmlDataWriter {
     static final String COT_ERROR = "Error writing XML stream for ";
     
-    protected XMLStreamWriter xmlWriter;
     protected String namespace;
     protected String prefix;
     protected Map<String, XmlDataWriter.IntegerWriter> countWriters = new HashMap<>();
@@ -77,12 +76,21 @@ public class CotDataWriter extends XmlDataWriter {
         xmlWriter.writeCharacters(text);
     }
 
+
     public void writeCotStartElement(String text) throws XMLStreamException {
         if (xmlWriter == null) {
             throw new IllegalStateException("XMLStreamWriter not initialized. Call setOutput() first.");
         }
         xmlWriter.writeStartElement(text);
     }
+    public void closeStartElement() throws XMLStreamException {
+        if (xmlWriter == null) {
+            throw new IllegalStateException("XMLStreamWriter not initialized. Call setOutput() first.");
+        }
+        xmlWriter.writeCharacters(">");
+    }
+
+
 
     public void writeCotAttribute(String var1, String var2) throws XMLStreamException {
         if (xmlWriter == null) {

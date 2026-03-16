@@ -34,10 +34,7 @@ import org.sensorhub.impl.service.consys.obs.ObsHandler.ObsHandlerContextData;
 import org.sensorhub.impl.service.consys.resource.*;
 import org.sensorhub.utils.SWEDataUtils;
 import org.vast.cdm.common.DataStreamWriter;
-import org.vast.data.AbstractDataBlock;
-import org.vast.data.DataBlockMixed;
-import org.vast.data.DataRecordImpl;
-import org.vast.data.XMLEncodingImpl;
+import org.vast.data.*;
 import org.vast.swe.BinaryDataWriter;
 import org.vast.swe.SWEConstants;
 import org.vast.swe.ScalarIndexer;
@@ -48,6 +45,8 @@ import org.sensorhub.api.data.DataEvent;
 import org.vast.util.ReaderException;
 import org.vast.xml.DOMHelper;
 import net.opengis.swe.v20.DataRecord;
+
+import javax.xml.crypto.Data;
 import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
@@ -56,6 +55,7 @@ import org.vast.swe.helper.CoTHelper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Array;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.*;
@@ -69,7 +69,7 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
     IObsStore obsStore;
     XmlDataParser resultReader;
     CotDataReader cotReader; // unused...
-    CotDataWriter cotWriter = new CotDataWriter();
+//    CotDataWriter cotWriter = new CotDataWriter();
     Map<BigId, AbstractDataWriter> resultWriters;
     DOMHelper dom;
     ScalarIndexer timeStampIndexer;
@@ -229,9 +229,7 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
 
         cotWriter.setOutput(os);
 
-        cotWriter.writeStartElement("event");
-        cotWriter.writeCotAttribute("version", "2.0");
-        cotWriter.writeCotAttribute("uid", obsId);
+//        cotWriter.writeCotAttribute("uid", obsId);
 
         double longitude = 0;
         double latitude = 0;
@@ -247,20 +245,24 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
 
         var resultBlock = ((DataBlockMixed) obs.getResult()).getUnderlyingObject();
 
-        cotWriter.writeCotStartElement("event");
-
         int i = 0;
+        String lat;
+        String lon;
+        String alt;
+
+        cotWriter.writeStartElement("event");
+        cotWriter.writeCotAttribute("version", "2.0");
 
         for (AbstractDataBlock abstractResultBlock : resultBlock) {
             String value = abstractResultBlock.getStringValue();
             String fieldName = recordStruct.get(i).getName();
 
-            OffsetDateTime timeResult = null;
 
+            OffsetDateTime timeResult = null;
             switch (fieldName) {
-                case "version":
-                    cotWriter.writeCotAttribute("version", value);
-                    break;
+//                case "version":
+//                    cotWriter.writeCotAttribute("version", value);
+//                    break;
                 case "type":
                     cotWriter.writeCotAttribute("type", value);
                     break;
@@ -282,9 +284,30 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
                 case "how":
                     cotWriter.writeCotAttribute("how", value);
                     break;
-                case "lat":
-                    cotWriter.writeCotAttribute("lon", value);
-                    break;
+                case "location":
+//                    cotWriter.closeStartElement();
+
+                    var locationBlockCount = abstractResultBlock.getAtomCount();
+
+                    if (locationBlockCount == 2) {
+                        lat = resultBlock[i].getStringValue(0);
+                        lon = resultBlock[i].getStringValue(1);
+
+                        cotWriter.writeCotAttribute("lat", (lat));
+                        cotWriter.writeCotAttribute("lon", lon);
+                        break;
+                    } else if (locationBlockCount == 3) {
+                        lat = resultBlock[i].getStringValue(0);
+                        lon = resultBlock[i].getStringValue(1);
+                        alt = resultBlock[i].getStringValue(2);
+
+                        cotWriter.writeCotAttribute("lat", (lat));
+                        cotWriter.writeCotAttribute("lon", lon);
+                        cotWriter.writeCotAttribute("alt", alt);
+                        break;
+                    } else {
+                        break;
+                    }
                 case "ce":
                     cotWriter.writeCotAttribute("ce", value);
                     break;
@@ -295,26 +318,25 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
                     cotWriter.writeCotAttribute("source", value);
                     break;
             }
+
+            i++;
         }
+        cotWriter.flush();
+        cotWriter.endStream();
+    }
 
-//        if (!(longitude == 0.0 && latitude == 0.0)) {
+
+//    protected CotDataWriter getCotWriter(OutputStream os) throws IOException {
+//        var writer = super.getCotWriter(os);
+//        writer.setSerializeNulls(true);
+//        return writer;
+//    }
 //
-//        }
-
-    }
-
-
-    protected CotDataWriter getCotWriter(OutputStream os) throws IOException {
-        var writer = super.getCotWriter(os);
-        writer.setSerializeNulls(true);
-        return writer;
-    }
-
-    protected AbstractDataWriter getSweCommonWriter(BigId dsID, OutputStream os) throws IOException {
-        var dsInfo = obsStore.getDataStreams().get(new DataStreamKey(dsID));
-
-        return getSweCommonWriter(dsInfo, os);
-    }
+//    protected AbstractDataWriter getSweCommonWriter(BigId dsID, OutputStream os) throws IOException {
+//        var dsInfo = obsStore.getDataStreams().get(new DataStreamKey(dsID));
+//
+//        return getSweCommonWriter(dsInfo, os);
+//    }
 
     protected AbstractDataWriter getSweCommonWriter(IDataStreamInfo dsInfo, OutputStream os) throws IOException {
 //        if (!SWECommonUtils.allowNonBinaryFormat(dsInfo.getRecordStructure(), dsInfo.getRecordEncoding()))
@@ -366,7 +388,6 @@ public class ObsBindingCotXml extends ResourceBindingCotXml<BigId, IObsData>
 
     @Override
     public void endCollection(Collection<ResourceLink> links) throws IOException, XMLStreamException {
-        cotWriter.close();
-        cotWriter.flush();
+        super.endCollection(links);
     }
 }
