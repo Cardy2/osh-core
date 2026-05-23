@@ -34,8 +34,11 @@ import java.io.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.sensorhub.api.ISensorHub;
 import org.sensorhub.api.command.IStreamingControlInterface;
+import org.sensorhub.api.datastore.obs.DataStreamFilter;
 import org.sensorhub.api.module.ModuleConfig;
 import org.sensorhub.api.processing.IProcessModule;
 import org.sensorhub.api.processing.ProcessingException;
@@ -79,6 +82,7 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
     private static final String PROP_CONNS = "Connections";
     private static final String PROP_NAME = "Name";
     private static final String PROP_VALUE = "Value";
+    private static final String PROP_FIELD = "Field";
 
     private static final Action ADD_COMPONENT_ACTION = new Action("Add Component");
     private static final Action ADD_IO_ACTION = new Action("Add Input/Output");
@@ -91,7 +95,7 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
     public void build(final MyBeanItem<ModuleConfig> beanItem, final IProcessModule<?> module)
     {
         super.build(beanItem, module);
-        
+
         // inputs control section
         if (!module.getInputDescriptors().isEmpty())
         {
@@ -110,7 +114,7 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
             // control panels
             buildControlInputsPanels(module);
         }
-        
+
         // params control section
         if (!module.getParameterDescriptors().isEmpty())
         {
@@ -129,17 +133,18 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
             // control panels
             buildParamInputsPanels(module);
         }
-        
+
         // process flow section
-        if (module instanceof SMLProcessImpl)
-        {
-            addProcessEditor();
-            this.config = (SMLProcessConfig)beanItem.getBean();
-            var process = getProcessChainFromFile();
-            if (process == null)
-                process = new AggregateProcessImpl();
-            process.setUniqueIdentifier(config.id);
-            this.aggregateProcess = process;
+        if (module instanceof SMLProcessImpl) {
+//            if ((module.getCurrentDescription()) == null) {
+                addProcessEditor();
+                this.config = (SMLProcessConfig) beanItem.getBean();
+                var process = getProcessChainFromFile();
+                if (process == null)
+                    process = new AggregateProcessImpl();
+                process.setUniqueIdentifier(config.id);
+                this.aggregateProcess = process;
+//            }
         }
     }
     
@@ -216,20 +221,84 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
 
     protected void addDataSource(final String name, final String producerURI) {
         DataStreamSource dataSource = new DataStreamSource();
+        ISensorHub hub = getParentHub();
+                dataSource.setParentHub(hub);
+
+        var db = hub.getDatabaseRegistry().getFederatedDatabase();
+        var sysEntry = db.getSystemDescStore().getCurrentVersionEntry(producerURI);
+
+        sysEntry.getKey();
+        if (sysEntry == null)
+            throw new RuntimeException("feature entry is null");
+
+        List<String> outputNames = new ArrayList<>();
+        String outputName = null;
+
+        db.getDataStreamStore().selectEntries(new DataStreamFilter.Builder()
+                        .withSystems(sysEntry.getKey().getInternalID())
+//                        .withOutputNames(name)
+                        .withCurrentVersion()
+                        .build())
+                .forEach(entry -> {
+                    var datastreamId = entry.getKey().getInternalID();
+                    var ds = entry.getValue();
+                    outputNames.add(ds.getOutputName());
+//                    String outputName = ds.getOutputName();
+                    dataSource.getOutputList().add((ds.getOutputName()), ds.getRecordStructure().copy());
+                });
+
+        outputName = outputNames.get(0);
+
         for (var param : dataSource.getParameterList())
             ((DataComponent) param).assignNewDataBlock();
         dataSource.getParameterList()
                 .getComponent(DataStreamSource.SYSTEM_UID_PARAM)
                 .getData()
                 .setStringValue(producerURI);
-        dataSource.notifyParamChange();
+        dataSource.getParameterList()
+                .getComponent(DataStreamSource.OUTPUT_NAME_PARAM)
+                .getData()
+                .setStringValue(outputName);
+
+
+
         Settings paramSettings = new SettingsImpl();
         paramSettings.addSetValue(new ValueSettingImpl("parameters/systemUID", producerURI));
+        paramSettings.addSetValue(new ValueSettingImpl("parameters/outputName", outputName));
+
+
+
+//        dataSource.notifyParamChange();
+
+
+
         SimpleProcess process = (SimpleProcess) SMLUtils.wrapWithProcessDescription(dataSource);
         process.setConfiguration(paramSettings);
-        dataSource.setParentHub(getParentHub());
         aggregateProcess.addComponent(name, process);
+
     }
+
+//    protected void clearDataSource(SimpleProcess process){
+//        aggregateProcess.getComponent(process.getName()).
+//    }
+
+
+//    protected void addDataSource(final String name, final String producerURI) {
+//        DataStreamSource dataSource = new DataStreamSource();
+//        for (var param : dataSource.getParameterList())
+//            ((DataComponent) param).assignNewDataBlock();
+//        dataSource.getParameterList()
+//                .getComponent(DataStreamSource.SYSTEM_UID_PARAM)
+//                .getData()
+//                .setStringValue(producerURI);
+//        dataSource.notifyParamChange();
+//        Settings paramSettings = new SettingsImpl();
+//        paramSettings.addSetValue(new ValueSettingImpl("parameters/systemUID", producerURI));
+//        SimpleProcess process = (SimpleProcess) SMLUtils.wrapWithProcessDescription(dataSource);
+//        process.setConfiguration(paramSettings);
+//        dataSource.setParentHub(getParentHub());
+//        aggregateProcess.addComponent(name, process);
+//    }
 
     protected void addCommandSink(final String name, final String consumerURI, final String inputName) {
         CommandStreamSink sink = new CommandStreamSink();
@@ -459,43 +528,84 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
     private List<String> getPossibleConnectionItems(AbstractProcess process) {
         List<String> possibleConnectionItems = new ArrayList<>();
 
+          // Inputs
         for (int i = 0; i < process.getNumInputs(); i++) {
-            StringBuilder connectionPath = new StringBuilder();
-            connectionPath.append("inputs/");
             DataComponent component = process.getInputList().getComponent(i);
-            connectionPath.append(SWEHelper.getComponentPath(component));
-            possibleConnectionItems.add(connectionPath.toString());
-        }
+            collectLeafFields("inputs/" + component.getName(), component, possibleConnectionItems);
 
+        }
         for (int i = 0; i < process.getNumOutputs(); i++) {
-            StringBuilder connectionPath = new StringBuilder();
-            connectionPath.append("outputs/");
             DataComponent component = process.getOutputList().getComponent(i);
-            connectionPath.append(SWEHelper.getComponentPath(component));
-            possibleConnectionItems.add(connectionPath.toString());
-        }
+            collectLeafFields("outputs/" + component.getName(), component, possibleConnectionItems);
 
+        }
         for (int i = 0; i < process.getNumParameters(); i++) {
-            StringBuilder connectionPath = new StringBuilder();
-            connectionPath.append("parameters/");
             DataComponent component = process.getParameterList().getComponent(i);
-            connectionPath.append(SWEHelper.getComponentPath(component));
-            possibleConnectionItems.add(connectionPath.toString());
+            collectLeafFields("parameters/" + component.getName(), component, possibleConnectionItems);
+
         }
 
+        // recurse into components if this is an AggregateProcess
         if (process instanceof AggregateProcess aggregate) {
-            OgcPropertyList<AbstractProcess> components =  aggregate.getComponentList();
+
+            OgcPropertyList<AbstractProcess> components = aggregate.getComponentList();
             for (int i = 0; i < aggregate.getNumComponents(); i++) {
                 var component = components.getProperties().get(i);
-                StringBuilder connectionPath = new StringBuilder();
-                connectionPath.append("components/" + component.getName() + "/");
-                List<String> possibleComponentPaths = getPossibleConnectionItems(component.getValue());
-                possibleConnectionItems.addAll(possibleComponentPaths.stream().map(s -> connectionPath + s).toList());
+                String componentName = component.getName();
+                AbstractProcess subProcess = component.getValue();
+
+                // recurse, but prefix with component name
+                List<String> subPaths = getPossibleConnectionItems(subProcess);
+                for (String subPath : subPaths) {
+                    possibleConnectionItems.add("components/" + componentName + "/" + subPath);
+                }
             }
         }
 
         return possibleConnectionItems;
     }
+
+    /**
+     * Recursively walk a DataComponent tree and collect only leaf paths.
+     */
+    private void collectLeafFields(String prefix, DataComponent list, List<String> result) {
+        for (int i = 0; i < list.getComponentCount(); i++) {
+            DataComponent comp = list.getComponent(i);
+            result.add(prefix + "/" + comp.getName());
+//            collectLeafComponents(prefix + "/" + comp.getName(), comp, result);
+        }
+    }
+
+//    private void collectLeafComponents(String path, DataComponent comp, List<String> result) {
+//        if (comp.getComponentCount() == 0) {
+            // leaf field
+//            result.add(path);
+//        } else {
+//            // recurse deeper
+//            for (int i = 0; i < comp.getComponent(i).getComponentCount(); i++) {
+//                DataComponent child = comp.getComponent(i);
+//                collectLeafComponents(path + "/" + child.getName(), child, result);
+//            }
+//        }
+//    }
+//
+
+////                // Outputs
+//                if (!components.getProperties().get(i).getValue().getOutputList().isEmpty()) {
+////                if (componentOut.getComponent(i).getComponentCount() > 0) {
+////                    int outFieldList = componentOut.getComponent(i).getComponentCount();
+//                    int outFieldList = components.getProperties().get(i).getValue().getOutputList().size();
+//
+//                    for (int outIdx = 0; outIdx < outFieldList; outIdx++) {
+//                        DataComponent field = components.getProperties().get(i).getValue().getOutputList().getComponent(outIdx);
+////                        DataComponent field = componentOut.getComponent(i).getComponent(outIdx);
+//                        StringBuilder fieldPath = new StringBuilder();
+//                        String basePath = "outputs/" + field.getName();
+//                        fieldPath.append(connectionPath + basePath);
+//                        possibleConnectionItems.add(fieldPath.toString());
+//                    }
+//                }
+
 
     private void addBaseItem(String name, String value) {
         // Add a new item to the process table
@@ -552,13 +662,14 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
                 processTable.setChildrenAllowed(itemId, false);
             }
         }
-        if (aggregateProcess.getNumComponents() > 0) {
+            if (aggregateProcess.getNumComponents() > 0) {
             processTable.setChildrenAllowed(PROP_COMPS, true);
             processTable.getItem(PROP_COMPS).getItemProperty(PROP_VALUE).setValue(String.valueOf(aggregateProcess.getNumComponents()));
             OgcPropertyList<AbstractProcess> comps =  aggregateProcess.getComponentList();
             for (int i = 0; i < aggregateProcess.getNumComponents(); i++) {
                 OgcProperty<AbstractProcess> component = comps.getProperties().get(i);
                 AbstractProcess process = component.getValue();
+
                 Item item = processTable.addItem(component.getName());
                 if (item == null)
                     item = processTable.getItem(component.getName());
@@ -580,9 +691,13 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
                             paramsList.append(", ");
                     }
                     item.getItemProperty(PROP_VALUE).setValue(paramsList.toString());
+
                 }
-                processTable.setParent(component.getName(), PROP_COMPS);
-                processTable.setChildrenAllowed(component.getName(), false);
+
+                    processTable.setParent(component.getName(), PROP_COMPS);
+                    processTable.setChildrenAllowed(component.getName(), false);
+
+
             }
         }
         if (aggregateProcess.getNumConnections() > 0) {
@@ -644,5 +759,7 @@ public class ProcessAdminPanel extends DataSourceAdminPanel<IProcessModule<?>>
             DisplayUtils.showErrorPopup(String.format("Cannot write SensorML description at '%s'", smlPath), e);
         }
     }
+
+
 
 }

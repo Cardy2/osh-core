@@ -21,7 +21,7 @@ import net.opengis.sensorml.v20.AggregateProcess;
 import net.opengis.sensorml.v20.Link;
 
 
-public class AggregateProcessWrapper extends ProcessWrapper<AggregateProcess> implements AggregateProcess
+    public class AggregateProcessWrapper extends ProcessWrapper<AggregateProcess> implements AggregateProcess
 {
     private static final long serialVersionUID = 443409548936838249L;
 
